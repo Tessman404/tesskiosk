@@ -1,3 +1,7 @@
+## 0.8.4
+
+- L'écran s'actualise tout seul quand le tableau est modifié dans Home Assistant (dès que personne n'a touché l'écran depuis 20 s).
+
 ## 0.8.3
 - Bouton 🏠 aussi sur les pages Home Assistant hors du tableau de bord (Music Assistant…).
 

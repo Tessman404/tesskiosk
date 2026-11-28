@@ -641,6 +641,49 @@ class Api(BaseHTTPRequestHandler):
             self.reply(500, {"error": str(e)})
 
 
+# ------------------------------------------------- reload on dashboard edits
+def dashboard_watch():
+    """Listens to Home Assistant: when the kiosk's dashboard is modified, the
+    page reloads by itself (once nobody has touched the screen for 20 s)."""
+    ws_url = HA.replace("http", "ws", 1) + "/api/websocket"
+    while True:
+        ws = None
+        try:
+            ws = websocket.create_connection(ws_url, timeout=20,
+                                             http_no_proxy=["127.0.0.1", "localhost"])
+            json.loads(ws.recv())  # auth_required
+            ws.send(json.dumps({"type": "auth", "access_token": api_token()}))
+            if json.loads(ws.recv()).get("type") != "auth_ok":
+                _api_tok["access"] = None
+                raise RuntimeError("authentification refusée")
+            ws.send(json.dumps({"id": 1, "type": "subscribe_events",
+                                "event_type": "lovelace_updated"}))
+            ws.settimeout(5)
+            pending = 0.0
+            while True:
+                try:
+                    msg = json.loads(ws.recv())
+                    if msg.get("type") == "event":
+                        path = (msg["event"].get("data") or {}).get("url_path") or ""
+                        if not DASHBOARD or path == DASHBOARD:
+                            pending = time.time()
+                except websocket.WebSocketTimeoutException:
+                    pass
+                if pending and time.time() - pending > 4 and page_idle_ms() > 20000:
+                    pending = 0.0
+                    with_page(lambda p, t: p.call("Page.reload", ignoreCache=True))
+                    log("Tableau modifié dans Home Assistant : écran actualisé")
+        except Exception as e:
+            log(f"Suivi des modifications du tableau : {e} (nouvel essai dans 30 s)")
+            time.sleep(30)
+        finally:
+            if ws:
+                try:
+                    ws.close()
+                except Exception:
+                    pass
+
+
 def main():
     log("Attente de Home Assistant...")
     wait_for(f"{HA}/manifest.json", "Home Assistant")
@@ -657,6 +700,7 @@ def main():
     threading.Thread(target=watchdog, daemon=True).start()
     threading.Thread(target=helpers_loop, daemon=True).start()
     threading.Thread(target=night_loop, daemon=True).start()
+    threading.Thread(target=dashboard_watch, daemon=True).start()
     shutil.rmtree("/data/art", ignore_errors=True)  # ancienne bibliothèque (0.7.0)
     server = ThreadingHTTPServer(("127.0.0.1", API_PORT), Api)
     log(f"API locale : http://127.0.0.1:{API_PORT}")
